@@ -1,0 +1,100 @@
+name: job-market-intelligence
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-job_market}
+      POSTGRES_USER: ${POSTGRES_USER:-job_market_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - job_market_network
+
+  etl:
+    build:
+      context: .
+      dockerfile: docker/etl/Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-job_market}
+      POSTGRES_USER: ${POSTGRES_USER:-job_market_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-job_market_user}:${POSTGRES_PASSWORD:-change_me}@postgres:5432/${POSTGRES_DB:-job_market}
+      JOB_API_BASE_URL: ${JOB_API_BASE_URL:-https://example.invalid/api}
+      JOB_API_KEY: ${JOB_API_KEY:-}
+      JOB_API_TIMEOUT_SECONDS: ${JOB_API_TIMEOUT_SECONDS:-30}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; os.kill(1, 0)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - job_market_network
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: docker/dashboard/Dockerfile
+    restart: unless-stopped
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-job_market}
+      POSTGRES_USER: ${POSTGRES_USER:-job_market_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-job_market_user}:${POSTGRES_PASSWORD:-change_me}@postgres:5432/${POSTGRES_DB:-job_market}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+    ports:
+      - "${STREAMLIT_PORT:-8501}:8501"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8501', timeout=2)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - job_market_network
+
+volumes:
+  postgres_data:
+    name: job_market_postgres_data
+
+networks:
+  job_market_network:
+    name: job_market_network
+    driver: bridge
